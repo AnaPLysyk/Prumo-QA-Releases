@@ -83,7 +83,7 @@ jobs:
             situacao_lab=$(jq -r .status "$RUNNER_TEMP/resposta.json")
             [[ "$situacao_lab" == ahead || "$situacao_lab" == identical ]] || { echo "::error::O commit do Lab não pertence à branch $LAB_RAMO (situação: $situacao_lab)."; exit 1; }
           fi
-          [ "$(consultar "AnaPLysyk/Prumo-Qa/compare/$CODIGO_SHA...$RAMO")" = 200 ] || { echo "::error::Não foi possível comparar o commit com a branch confiável."; exit 1; }
+          codigo_http=$(consultar "AnaPLysyk/Prumo-Qa/compare/$CODIGO_SHA...$RAMO"); [ "$codigo_http" = 200 ] || { echo "::error::Não foi possível comparar o commit com a branch confiável (HTTP $codigo_http)."; exit 1; }
           situacao=$(jq -r .status "$RUNNER_TEMP/resposta.json")
           [[ "$situacao" == ahead || "$situacao" == identical ]] || { echo "::error::O commit $CODIGO_SHA não pertence à branch $RAMO (situação: $situacao)."; exit 1; }
           echo "Commit do Prumo QA e do Lab conferidos."
