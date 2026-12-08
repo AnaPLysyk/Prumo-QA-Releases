@@ -318,7 +318,7 @@ jobs:
         shell: bash
         run: |
           if [ -d "$RUNNER_TEMP/logs-privados" ]; then
-            tar -czf "$RUNNER_TEMP/privado.tgz" -C "$RUNNER_TEMP" logs-privados
+            (cd "$RUNNER_TEMP" && tar -czf privado.tgz logs-privados) || exit 0
             node publico/.github/scripts/cifrar-logs.mjs cifrar "$RUNNER_TEMP/privado.tgz" "$RUNNER_TEMP/privado.enc"
           fi
       - name: Enviar os logs cifrados
