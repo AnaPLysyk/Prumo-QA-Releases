@@ -303,9 +303,9 @@ jobs:
           saida="$RUNNER_TEMP/saida"; mkdir -p "$saida"
           cp "codigo/release/homologacao/Prumo-QA-Homologacao-Setup-$VERSAO.exe" "$saida/instalador.exe"
           cp codigo/site/release/homologacao/build.json "$saida/build.json"
-          [ "$(node -p "require('$saida/build.json').commit")" = "$CODIGO_SHA" ] || { echo "::error::A identidade do build não aponta para o commit pedido."; exit 1; }
+          [ "$(node -p "require('./codigo/site/release/homologacao/build.json').commit")" = "$CODIGO_SHA" ] || { echo "::error::A identidade do build não aponta para o commit pedido."; exit 1; }
           hash=$(sha256sum "$saida/instalador.exe" | cut -d' ' -f1)
-          { echo "### Instalador de homologação v$VERSAO"; echo; echo "- commit: \`$CODIGO_SHA\`"; echo "- build: \`$(node -p "require('$saida/build.json').build")\`"; echo "- SHA-256 do instalador: \`$hash\`"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Instalador de homologação v$VERSAO"; echo; echo "- commit: \`$CODIGO_SHA\`"; echo "- build: \`$(node -p "require('./codigo/site/release/homologacao/build.json').build")\`"; echo "- SHA-256 do instalador: \`$hash\`"; } >> "$GITHUB_STEP_SUMMARY"
           (cd "$saida" && tar -cf "$RUNNER_TEMP/pacote.tar" instalador.exe build.json)
           node publico/.github/scripts/cifrar-logs.mjs cifrar "$RUNNER_TEMP/pacote.tar" "$RUNNER_TEMP/pacote.enc"
       - name: Enviar o pacote cifrado
