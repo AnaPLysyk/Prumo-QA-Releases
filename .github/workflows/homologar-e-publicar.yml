@@ -243,6 +243,25 @@ jobs:
           path: ${{ runner.temp }}/privado.enc
           if-no-files-found: ignore
           retention-days: 7 # artefato cifrado (AES-256-GCM): 7 dias dão tempo de decifrar e diagnosticar a falha; não expõe código privado
+      - name: Cifrar o diagnóstico para análise (só em falha)
+        if: failure()
+        shell: bash
+        env:
+          PRUMO_LOG_PUBLIC_KEY: ${{ vars.PRUMO_INSTALADOR_PUBLIC_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag-analise"
+          cp -r "$RUNNER_TEMP/logs-privados/." "$RUNNER_TEMP/diag-analise/" 2>/dev/null || true
+          cp -r codigo/tmp/diagnostico-e2e "$RUNNER_TEMP/diag-analise/" 2>/dev/null || true
+          (cd "$RUNNER_TEMP" && tar -czf analise.tgz diag-analise) || exit 0
+          [ -n "$PRUMO_LOG_PUBLIC_KEY" ] && node publico/.github/scripts/cifrar-logs.mjs cifrar "$RUNNER_TEMP/analise.tgz" "$RUNNER_TEMP/analise.enc" || true
+      - name: Enviar o diagnóstico cifrado
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: diagnostico-analise-windows-${{ matrix.grupo }}
+          path: ${{ runner.temp }}/analise.enc
+          if-no-files-found: ignore
+          retention-days: 2 # cifrado com a chave de entrega; 2 dias bastam para baixar e analisar a falha
       - name: Anexar o instalador ao rascunho (só ao publicar)
         if: ${{ inputs.publicar && matrix.grupo == 'pacote' }}
         shell: bash
@@ -412,6 +431,24 @@ jobs:
           path: ${{ runner.temp }}/privado.enc
           if-no-files-found: ignore
           retention-days: 7 # artefato cifrado (AES-256-GCM): 7 dias dão tempo de decifrar e diagnosticar a falha; não expõe código privado
+      - name: Cifrar o diagnóstico para análise (só em falha)
+        if: failure()
+        env:
+          PRUMO_LOG_PUBLIC_KEY: ${{ vars.PRUMO_INSTALADOR_PUBLIC_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag-analise"
+          cp -r "$RUNNER_TEMP/logs-privados/." "$RUNNER_TEMP/diag-analise/" 2>/dev/null || true
+          cp -r codigo/tmp/diagnostico-e2e "$RUNNER_TEMP/diag-analise/" 2>/dev/null || true
+          (cd "$RUNNER_TEMP" && tar -czf analise.tgz diag-analise) || exit 0
+          [ -n "$PRUMO_LOG_PUBLIC_KEY" ] && node publico/.github/scripts/cifrar-logs.mjs cifrar "$RUNNER_TEMP/analise.tgz" "$RUNNER_TEMP/analise.enc" || true
+      - name: Enviar o diagnóstico cifrado
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: diagnostico-analise-${{ matrix.alvo }}-${{ runner.arch }}-${{ matrix.grupo }}
+          path: ${{ runner.temp }}/analise.enc
+          if-no-files-found: ignore
+          retention-days: 2 # cifrado com a chave de entrega; 2 dias bastam para baixar e analisar a falha
       # Cada arquivo publicado é o mesmo que um runner da própria arquitetura instalou, abriu e testou: o .dmg arm64 vem do Apple
       # Silicon, o .dmg x64 do Intel, e os dois de Linux do Ubuntu.
       - name: Anexar os instaladores ao rascunho (só ao publicar)
