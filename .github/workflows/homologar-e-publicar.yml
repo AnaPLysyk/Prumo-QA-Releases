@@ -313,6 +313,22 @@ jobs:
           path: ${{ runner.temp }}/pacote.enc
           if-no-files-found: error
           retention-days: 2 # cifrado; 2 dias bastam para baixar, decifrar e publicar no canal local
+      - name: Guardar os logs privados cifrados (só em falha)
+        if: failure()
+        shell: bash
+        run: |
+          if [ -d "$RUNNER_TEMP/logs-privados" ]; then
+            tar -czf "$RUNNER_TEMP/privado.tgz" -C "$RUNNER_TEMP" logs-privados
+            node publico/.github/scripts/cifrar-logs.mjs cifrar "$RUNNER_TEMP/privado.tgz" "$RUNNER_TEMP/privado.enc"
+          fi
+      - name: Enviar os logs cifrados
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: logs-cifrados-instalador-homologacao
+          path: ${{ runner.temp }}/privado.enc
+          if-no-files-found: ignore
+          retention-days: 2
 
   gate-unix:
     name: ${{ matrix.nome }}
