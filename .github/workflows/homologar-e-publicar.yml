@@ -176,7 +176,7 @@ jobs:
   # Cada plataforma roda em grupos independentes e paralelos (base, E2E, regressão completa, pacote): o tempo da rodada é o do
   # grupo mais lento, não a soma. Nenhum teste saiu; a regressão roda inteira em um único job por plataforma.
   gate-windows:
-    name: Windows · ${{ matrix.nome }}
+    name: Windows · ${{ matrix.nome }}${{ inputs.somente_grupo != '' && inputs.somente_grupo != matrix.grupo && ' · NOT_RUN' || '' }}
     needs: [entrada, rascunho]
     if: ${{ !cancelled() && !inputs.somente_instalador_homologacao && needs.entrada.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.rascunho.result) }}
     runs-on: windows-latest
@@ -198,10 +198,12 @@ jobs:
       GRUPO: ${{ matrix.grupo }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           persist-credentials: false
           path: publico
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           repository: AnaPLysyk/Prumo-Qa
           ref: ${{ inputs.codigo_sha }}
@@ -209,6 +211,7 @@ jobs:
           persist-credentials: false
           path: codigo
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           repository: AnaPLysyk/Prumo-QA-Lab
           ref: ${{ inputs.lab_sha }}
@@ -216,9 +219,11 @@ jobs:
           persist-credentials: false
           path: codigo/tmp/lab
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           node-version: 24
       - name: Conferir a versão do commit
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         shell: bash
         run: '[ "$(node -p "require(''./codigo/package.json'').version")" = "$VERSAO" ] || { echo "::error::package.json do commit não está na versão $VERSAO."; exit 1; }'
       - name: Gate do Windows (grupo ${{ matrix.nome }})
@@ -282,6 +287,15 @@ jobs:
   # NSIS novo e sem assinatura). Não roda gates nem publica. O pacote sai CIFRADO (AES-256-GCM, chave protegida por RSA-OAEP) com a chave
   # pública PRUMO_INSTALADOR_PUBLIC_KEY, cuja chave privada fica só na máquina da pessoa; o artefato de um repositório público nunca leva o
   # instalador em claro. O log público recebe só versão, build, commit e SHA-256.
+      - name: Registrar o grupo não executado (rodada direcionada)
+        if: ${{ inputs.somente_grupo != '' && inputs.somente_grupo != matrix.grupo }}
+        shell: bash
+        env:
+          NOME_DO_JOB: ${{ matrix.nome }}
+          GRUPO_SELECIONADO: ${{ inputs.somente_grupo }}
+        run: |
+          echo "### $NOME_DO_JOB NOT_RUN (rodada direcionada em $GRUPO_SELECIONADO); não conta como aprovado." >> "$GITHUB_STEP_SUMMARY"
+
   instalador-homologacao:
     name: Windows · instalador de homologação (cifrado)
     needs: entrada
@@ -360,7 +374,7 @@ jobs:
           retention-days: 2
 
   gate-unix:
-    name: ${{ matrix.nome }}
+    name: ${{ matrix.nome }}${{ inputs.somente_grupo != '' && inputs.somente_grupo != matrix.grupo && ' · NOT_RUN' || '' }}
     needs: [entrada, rascunho]
     if: ${{ !cancelled() && !inputs.somente_instalador_homologacao && needs.entrada.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.rascunho.result) }}
     runs-on: ${{ matrix.os }}
@@ -390,10 +404,12 @@ jobs:
       LAB_SHA: ${{ inputs.lab_sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           persist-credentials: false
           path: publico
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           repository: AnaPLysyk/Prumo-Qa
           ref: ${{ inputs.codigo_sha }}
@@ -401,6 +417,7 @@ jobs:
           persist-credentials: false
           path: codigo
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           repository: AnaPLysyk/Prumo-QA-Lab
           ref: ${{ inputs.lab_sha }}
@@ -408,9 +425,11 @@ jobs:
           persist-credentials: false
           path: codigo/tmp/lab
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           node-version: 24
       - name: Conferir a versão do commit
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         run: '[ "$(node -p "require(''./codigo/package.json'').version")" = "$VERSAO" ] || { echo "::error::package.json do commit não está na versão $VERSAO."; exit 1; }'
       - name: Gate (grupo ${{ matrix.nome }})
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
@@ -472,6 +491,14 @@ jobs:
           else
             gh release upload "v$VERSAO" codigo/release/Prumo-QA-*-linux-*.AppImage codigo/release/Prumo-QA-*-linux-*.AppImage.sha256 codigo/release/Prumo-QA-*-linux-*.deb codigo/release/Prumo-QA-*-linux-*.deb.sha256 --clobber
           fi
+      - name: Registrar o grupo não executado (rodada direcionada)
+        if: ${{ inputs.somente_grupo != '' && inputs.somente_grupo != matrix.grupo }}
+        shell: bash
+        env:
+          NOME_DO_JOB: ${{ matrix.nome }}
+          GRUPO_SELECIONADO: ${{ inputs.somente_grupo }}
+        run: |
+          echo "### $NOME_DO_JOB NOT_RUN (rodada direcionada em $GRUPO_SELECIONADO); não conta como aprovado." >> "$GITHUB_STEP_SUMMARY"
 
   publicar:
     name: Publicar a release (aprovação do ambiente)
