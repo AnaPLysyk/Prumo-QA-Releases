@@ -38,6 +38,10 @@ on:
       confirmacao:
         description: 'Para publicar, digite exatamente: PUBLICAR vX.Y.Z'
         required: false
+      somente_grupo:
+        description: 'Rodada direcionada: só este grupo dos gates (base, e2e, regressao ou pacote); vazio roda todos. Nunca publica'
+        required: false
+        default: ''
       somente_instalador_homologacao:
         description: 'Só gerar o instalador de homologação (Windows) do commit informado, cifrado; não roda os gates nem publica'
         type: boolean
@@ -66,6 +70,7 @@ jobs:
           PUBLICAR: ${{ inputs.publicar }}
           CONFIRMACAO: ${{ inputs.confirmacao }}
           SOMENTE_INSTALADOR: ${{ inputs.somente_instalador_homologacao }}
+          SOMENTE_GRUPO: ${{ inputs.somente_grupo }}
           TOKEN: ${{ secrets.PRUMO_LEITURA_TOKEN }}
         run: |
           set -euo pipefail
@@ -87,6 +92,8 @@ jobs:
           situacao=$(jq -r .status "$RUNNER_TEMP/resposta.json")
           [[ "$situacao" == ahead || "$situacao" == identical ]] || { echo "::error::O commit $CODIGO_SHA não pertence à branch $RAMO (situação: $situacao)."; exit 1; }
           echo "Commit do Prumo QA e do Lab conferidos."
+          [[ "${SOMENTE_GRUPO:-}" =~ ^(base|e2e|regressao|pacote)?$ ]] || { echo "::error::somente_grupo deve ser base, e2e, regressao, pacote ou vazio."; exit 1; }
+          [ -z "${SOMENTE_GRUPO:-}" ] || [ "$PUBLICAR" != true ] || { echo "::error::somente_grupo (rodada direcionada) não pode ser combinado com publicar: a publicação exige todos os grupos."; exit 1; }
           [ "${SOMENTE_INSTALADOR:-false}" != true ] || [ "$PUBLICAR" != true ] || { echo "::error::somente_instalador_homologacao não pode ser combinado com publicar."; exit 1; }
           if [ "$PUBLICAR" = true ]; then
             [ "$RAMO" = main ] || { echo "::error::Publicar exige ramo_confiavel=main (commit já integrado)."; exit 1; }
@@ -215,6 +222,7 @@ jobs:
         shell: bash
         run: '[ "$(node -p "require(''./codigo/package.json'').version")" = "$VERSAO" ] || { echo "::error::package.json do commit não está na versão $VERSAO."; exit 1; }'
       - name: Gate do Windows (grupo ${{ matrix.nome }})
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         shell: pwsh
         working-directory: codigo
         run: ../publico/.github/scripts/gate-windows.ps1
@@ -405,6 +413,7 @@ jobs:
       - name: Conferir a versão do commit
         run: '[ "$(node -p "require(''./codigo/package.json'').version")" = "$VERSAO" ] || { echo "::error::package.json do commit não está na versão $VERSAO."; exit 1; }'
       - name: Gate (grupo ${{ matrix.nome }})
+        if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         working-directory: codigo
         run: bash ../publico/.github/scripts/gate-unix.sh ${{ matrix.alvo }} ${{ matrix.grupo }}
       - name: Preservar o atestado do E2E externo (sem logs nem código privado)
