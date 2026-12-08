@@ -291,6 +291,8 @@ jobs:
           set -euo pipefail
           node ../publico/.github/scripts/executar-silencioso.mjs 'Dependências do Prumo' npm-ci 'npm ci'
           node ../publico/.github/scripts/executar-silencioso.mjs 'Dependências do servidor Better Auth' better-auth 'npm ci --prefix backend/login/servidor --omit=dev'
+          # O npm do runner não executa o postinstall do Electron sem aprovação; electron-builder.homologacao.yml exige node_modules/electron/dist.
+          node ../publico/.github/scripts/executar-silencioso.mjs 'Binário do Electron' electron 'node node_modules/electron/install.js'
           node ../publico/.github/scripts/executar-silencioso.mjs 'Instalador de homologação' dist-local 'npm run dist:local'
       - name: Cifrar o pacote (instalador + identidade do build)
         shell: bash
