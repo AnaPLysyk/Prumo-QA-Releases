@@ -50,6 +50,10 @@ on:
         description: 'Com reaproveitar_execucao: id de uma rodada direcionada (somente_grupo=e2e) com o PASS real do Claude Code nos mesmos SHAs; vazio usa só a execução reaproveitada'
         required: false
         default: ''
+      aceitar_claude_bloqueado:
+        description: 'Só publicar: aceita publicar com o caso real do Claude Code BLOCKED (sem credencial no runner). Decisão da pessoa; o estado segue BLOCKED e consta nas notas'
+        type: boolean
+        default: false
       somente_instalador_homologacao:
         description: 'Só gerar o instalador de homologação (Windows) do commit informado, cifrado; não roda os gates nem publica'
         type: boolean
@@ -589,6 +593,7 @@ jobs:
           CODIGO_SHA: ${{ inputs.codigo_sha }}
           LAB_SHA: ${{ inputs.lab_sha }}
           PRUMO_CLAUDE_LOCAL_ATTESTATION: ${{ secrets.PRUMO_CLAUDE_LOCAL_ATTESTATION }}
+          ACEITAR_CLAUDE_BLOQUEADO: ${{ inputs.aceitar_claude_bloqueado }}
           EXECUCOES: ${{ inputs.reaproveitar_execucao != '' && format('{0},{1}', inputs.reaproveitar_execucao, inputs.execucao_claude) || github.run_id }}
         run: node publico/.github/scripts/resumo-seguro.mjs --validar-atestados "$RUNNER_TEMP/evidencias-claude" "$VERSAO" "$CODIGO_SHA" "$LAB_SHA" "$EXECUCOES"
       - name: Conferir os cinco instaladores e os checksums no rascunho

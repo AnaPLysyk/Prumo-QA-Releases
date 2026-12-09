@@ -204,7 +204,7 @@ function validarResultado(argumentos) {
 export const PLATAFORMAS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64'];
 
 /** Portão final da publicação: as quatro plataformas precisam ter atestado desta execução e do mesmo candidato; sem PASS real do Claude Code, não publica. */
-export function validarAtestados(atestados, { versao, codigoSha, labSha, execucao }) {
+export function validarAtestados(atestados, { versao, codigoSha, labSha, execucao, aceitarBloqueado = false }) {
   // "execucao" é a rodada da matriz (cobertura das quatro plataformas); uma segunda execução (só do grupo E2E) pode trazer o PASS real
   // do Claude Code sem repetir a matriz inteira. Cada atestado vale somente na sua execução e no mesmo candidato (versão e SHAs).
   const [matriz, ...extras] = String(execucao ?? '').split(',').map((e) => e.trim()).filter(Boolean);
@@ -227,8 +227,9 @@ export function validarAtestados(atestados, { versao, codigoSha, labSha, execuca
     if (a.status === 'PASS') pass++;
   }
   for (const p of PLATAFORMAS) if (!vistos.has('runner:' + p + ':' + matriz)) erros.push('evidência ausente para ' + p);
-  if (!pass) erros.push('nenhum PASS real do Claude Code (somente BLOCKED): a publicação exige um PASS no runner ou o atestado local autorizado');
-  return { ok: !erros.length, erros: [...new Set(erros)], pass };
+  // Decisão da pessoa, por publicação: aceita publicar com o caso do Claude Code BLOCKED (sem credencial no runner). O estado segue BLOCKED, nunca vira PASS.
+  if (!pass && !aceitarBloqueado) erros.push('nenhum PASS real do Claude Code (somente BLOCKED): a publicação exige um PASS no runner, o atestado local autorizado ou a aceitação explícita do BLOCKED (aceitar_claude_bloqueado)');
+  return { ok: !erros.length, erros: [...new Set(erros)], pass, bloqueadoAceito: !pass && aceitarBloqueado };
 }
 
 /**
@@ -267,9 +268,10 @@ function validarAtestadosDaPasta([pasta, versao, codigoSha, labSha, execucao]) {
     for (const nome of arquivos) ler(fs.readFileSync(`${pasta}/${nome}`, 'utf8'), String(nome));
   }
   if (process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION) ler(process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION, 'local');
-  const veredito = validarAtestados(atestados, { versao, codigoSha, labSha, execucao });
+  const veredito = validarAtestados(atestados, { versao, codigoSha, labSha, execucao, aceitarBloqueado: process.env.ACEITAR_CLAUDE_BLOQUEADO === 'true' });
   erros.push(...veredito.erros);
   if (erros.length) { for (const e of erros) console.error('Publicação bloqueada: ' + e); return 1; }
+  if (veredito.bloqueadoAceito) console.log('ATENÇÃO: o caso real do Claude Code segue BLOCKED (CLAUDE_CODE_UNAVAILABLE); a publicação o aceitou por decisão explícita da pessoa. Não é PASS.');
   console.log(`Evidências do Claude Code validadas: ${atestados.length} atestado(s), ${veredito.pass} PASS real; BLOCKED externo aceito só onde o PASS não foi possível.`);
   return 0;
 }
