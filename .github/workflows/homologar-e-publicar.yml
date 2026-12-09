@@ -459,7 +459,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: '[ -z "$ANTHROPIC_API_KEY" ] || npm install -g @anthropic-ai/claude-code'
-      # Pré-teste de 1 chamada: sem a chave válida o E2E de 25 minutos só repetiria o BLOCKED/FAIL. Imprime só o código e o início da mensagem
+      # Pré-teste de 1 chamada: separa chave utilizável (PASS possível) de chave sem resposta (BLOCKED). Imprime só o código e o início da mensagem
       # de erro da CLI (a chave é mascarada pelo Actions e nunca é exibida).
       - name: Verificar a chave e a CLI do Claude Code (só no E2E do Linux, com o segredo configurado)
         if: ${{ matrix.grupo == 'e2e' && matrix.alvo == 'linux' && (inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo) }}
@@ -471,7 +471,8 @@ jobs:
           codigo=0; saida=$(timeout 90 claude -p --tools "" --no-session-persistence -- "Responda apenas: ok" 2>&1) || codigo=$?
           echo "claude -p: código $codigo"
           echo "${saida:0:400}"
-          [ "$codigo" = 0 ] || { echo "::error::A CLI do Claude Code não respondeu com a chave configurada (veja o código e a mensagem acima)."; exit 1; }
+          # Chave sem resposta (ex.: sem saldo): não derruba o gate. A CLI sai do PATH e o caso do Claude Code fica BLOCKED (CLAUDE_CODE_UNAVAILABLE), nunca PASS.
+          [ "$codigo" = 0 ] || { echo "::warning::A CLI do Claude Code não respondeu com a chave configurada (mensagem acima); o caso real ficará BLOCKED."; npm uninstall -g @anthropic-ai/claude-code; }
       - name: Gate (grupo ${{ matrix.nome }})
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         working-directory: codigo
