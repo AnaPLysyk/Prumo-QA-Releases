@@ -18,7 +18,8 @@
  *       node resumo-seguro.mjs --validar-resultado <resultado.json> <atestado.json> <versão> <sha-prumo> <sha-lab> <plataforma> <job>
  *       (a segunda forma sai com 0=PASS, 3=BLOCKED, 1=FAIL e grava o atestado só nos dois primeiros casos)
  *       node resumo-seguro.mjs --validar-atestados <pasta-dos-atestados> <versão> <sha-prumo> <sha-lab> <id-da-execução>
- *       (portão final antes de publicar; o atestado local autorizado, só PASS, vem em PRUMO_CLAUDE_LOCAL_ATTESTATION)
+ *       (portão final antes de publicar; <id-da-execução> aceita "matriz,e2e"; o atestado local autorizado, só PASS, vem em PRUMO_CLAUDE_LOCAL_ATTESTATION)
+ *       node resumo-seguro.mjs --conferir-execucao <jobs.json>   (publicar reaproveitando uma execução com os 16 jobs de gate aprovados)
  */
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -204,6 +205,10 @@ export const PLATAFORMAS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x6
 
 /** Portão final da publicação: as quatro plataformas precisam ter atestado desta execução e do mesmo candidato; sem PASS real do Claude Code, não publica. */
 export function validarAtestados(atestados, { versao, codigoSha, labSha, execucao }) {
+  // "execucao" é a rodada da matriz (cobertura das quatro plataformas); uma segunda execução (só do grupo E2E) pode trazer o PASS real
+  // do Claude Code sem repetir a matriz inteira. Cada atestado vale somente na sua execução e no mesmo candidato (versão e SHAs).
+  const [matriz, ...extras] = String(execucao ?? '').split(',').map((e) => e.trim()).filter(Boolean);
+  const execucoes = [matriz, ...extras];
   const erros = [];
   const vistos = new Set();
   let pass = 0;
@@ -214,22 +219,53 @@ export function validarAtestados(atestados, { versao, codigoSha, labSha, execuca
     if (!['PASS', 'BLOCKED'].includes(a.status) || (a.status === 'BLOCKED' ? a.reason !== MOTIVO_CLAUDE : a.reason !== null)) { erros.push('status ou motivo inválido'); continue; }
     if (a.versao !== versao || a.codigo_sha !== codigoSha || a.lab_sha !== labSha) { erros.push('atestado de outro candidato (versão ou SHA)'); continue; }
     if (origem === 'local' && a.status !== 'PASS') { erros.push('a evidência local autorizada precisa ser PASS'); continue; }
-    if (origem === 'runner' && (!execucao || typeof a.jobId !== 'string' || !a.jobId.startsWith(execucao + '-'))) { erros.push('atestado de outra execução: ' + a.plataforma); continue; }
-    const identidade = origem + ':' + a.plataforma;
+    const rodada = origem === 'runner' ? execucoes.find((e) => e && typeof a.jobId === 'string' && a.jobId.startsWith(e + '-')) : null;
+    if (origem === 'runner' && !rodada) { erros.push('atestado de outra execução: ' + a.plataforma); continue; }
+    const identidade = origem + ':' + a.plataforma + (rodada ? ':' + rodada : '');
     if (vistos.has(identidade)) { erros.push('atestado duplicado: ' + identidade); continue; }
     vistos.add(identidade);
     if (a.status === 'PASS') pass++;
   }
-  for (const p of PLATAFORMAS) if (!vistos.has('runner:' + p)) erros.push('evidência ausente para ' + p);
+  for (const p of PLATAFORMAS) if (!vistos.has('runner:' + p + ':' + matriz)) erros.push('evidência ausente para ' + p);
   if (!pass) erros.push('nenhum PASS real do Claude Code (somente BLOCKED): a publicação exige um PASS no runner ou o atestado local autorizado');
   return { ok: !erros.length, erros: [...new Set(erros)], pass };
+}
+
+/**
+ * Portão de quem publica reaproveitando uma execução já aprovada: todos os jobs de gate da execução precisam ter terminado em
+ * "success" (nenhum "skipped" fora da lista de jobs que só existem em outros modos). Entrada: JSON de "gh run view --json jobs".
+ */
+export function conferirJobsDaExecucao(jobs, { minimo = 16 } = {}) {
+  const lista = Array.isArray(jobs) ? jobs : [];
+  const fora = /^(Conferir a entrada|Release em rascunho|Publicar a release|Windows · instalador de homologação)/;
+  const gates = lista.filter((j) => !fora.test(String(j?.name ?? '')));
+  const erros = [];
+  if (gates.length < minimo) erros.push(`a execução tem ${gates.length} jobs de gate; esperados ${minimo}`);
+  for (const j of gates) if (j.conclusion !== 'success') erros.push(`job sem sucesso: ${String(j.name).slice(0, 60)} (${j.conclusion})`);
+  const entrada = lista.find((j) => String(j?.name ?? '').startsWith('Conferir a entrada'));
+  if (entrada?.conclusion !== 'success') erros.push('a entrada da execução não foi aprovada');
+  const rascunho = lista.find((j) => String(j?.name ?? '').startsWith('Release em rascunho'));
+  if (rascunho?.conclusion !== 'success') erros.push('a execução não criou o rascunho com os instaladores (publicar=true)');
+  return { ok: !erros.length, erros, gates: gates.length };
+}
+
+function conferirExecucaoDoArquivo([arquivo]) {
+  let jobs = [];
+  try { jobs = JSON.parse(fs.readFileSync(arquivo, 'utf8')).jobs; } catch { console.error('Publicação bloqueada: lista de jobs ilegível'); return 1; }
+  const v = conferirJobsDaExecucao(jobs);
+  if (!v.ok) { for (const e of v.erros) console.error('Publicação bloqueada: ' + e); return 1; }
+  console.log(`Execução reaproveitada conferida: ${v.gates} jobs de gate aprovados.`);
+  return 0;
 }
 
 function validarAtestadosDaPasta([pasta, versao, codigoSha, labSha, execucao]) {
   const atestados = [];
   const erros = [];
   const ler = (texto, nome) => { try { atestados.push(JSON.parse(texto)); } catch { erros.push('atestado ilegível: ' + nome); } };
-  if (pasta && fs.existsSync(pasta)) for (const nome of fs.readdirSync(pasta).filter((n) => n.endsWith('.json'))) ler(fs.readFileSync(`${pasta}/${nome}`, 'utf8'), nome);
+  if (pasta && fs.existsSync(pasta)) {
+    const arquivos = fs.readdirSync(pasta, { recursive: true }).filter((n) => String(n).endsWith('.json')).sort();
+    for (const nome of arquivos) ler(fs.readFileSync(`${pasta}/${nome}`, 'utf8'), String(nome));
+  }
   if (process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION) ler(process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION, 'local');
   const veredito = validarAtestados(atestados, { versao, codigoSha, labSha, execucao });
   erros.push(...veredito.erros);
@@ -308,5 +344,6 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   const [primeiro, ...resto] = process.argv.slice(2);
   if (primeiro === '--validar-resultado') process.exit(validarResultado(resto));
   if (primeiro === '--validar-atestados') process.exit(validarAtestadosDaPasta(resto));
+  if (primeiro === '--conferir-execucao') process.exit(conferirExecucaoDoArquivo(resto));
   resumir(process.argv.slice(2));
 }

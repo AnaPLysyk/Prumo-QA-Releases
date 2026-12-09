@@ -42,6 +42,14 @@ on:
         description: 'Rodada direcionada: só este grupo dos gates (base, e2e, regressao ou pacote); vazio roda todos. Nunca publica'
         required: false
         default: ''
+      reaproveitar_execucao:
+        description: 'Só publicar: id de uma execução anterior (publicar=true) cujos jobs de gate já passaram e cujo rascunho já tem os instaladores. Não repete a matriz'
+        required: false
+        default: ''
+      execucao_claude:
+        description: 'Com reaproveitar_execucao: id de uma rodada direcionada (somente_grupo=e2e) com o PASS real do Claude Code nos mesmos SHAs; vazio usa só a execução reaproveitada'
+        required: false
+        default: ''
       somente_instalador_homologacao:
         description: 'Só gerar o instalador de homologação (Windows) do commit informado, cifrado; não roda os gates nem publica'
         type: boolean
@@ -71,6 +79,8 @@ jobs:
           CONFIRMACAO: ${{ inputs.confirmacao }}
           SOMENTE_INSTALADOR: ${{ inputs.somente_instalador_homologacao }}
           SOMENTE_GRUPO: ${{ inputs.somente_grupo }}
+          REAPROVEITAR: ${{ inputs.reaproveitar_execucao }}
+          EXECUCAO_CLAUDE: ${{ inputs.execucao_claude }}
           TOKEN: ${{ secrets.PRUMO_LEITURA_TOKEN }}
         run: |
           set -euo pipefail
@@ -94,6 +104,9 @@ jobs:
           echo "Commit do Prumo QA e do Lab conferidos."
           [[ "${SOMENTE_GRUPO:-}" =~ ^(base|e2e|regressao|pacote)?$ ]] || { echo "::error::somente_grupo deve ser base, e2e, regressao, pacote ou vazio."; exit 1; }
           [ -z "${SOMENTE_GRUPO:-}" ] || [ "$PUBLICAR" != true ] || { echo "::error::somente_grupo (rodada direcionada) não pode ser combinado com publicar: a publicação exige todos os grupos."; exit 1; }
+          [[ "${REAPROVEITAR:-}" =~ ^[0-9]*$ && "${EXECUCAO_CLAUDE:-}" =~ ^[0-9]*$ ]] || { echo "::error::reaproveitar_execucao e execucao_claude são ids numéricos de execução."; exit 1; }
+          [ -z "${REAPROVEITAR:-}${EXECUCAO_CLAUDE:-}" ] || [ "$PUBLICAR" = true ] || { echo "::error::reaproveitar_execucao e execucao_claude só valem com publicar=true."; exit 1; }
+          [ -z "${EXECUCAO_CLAUDE:-}" ] || [ -n "${REAPROVEITAR:-}" ] || { echo "::error::execucao_claude exige reaproveitar_execucao."; exit 1; }
           [ "${SOMENTE_INSTALADOR:-false}" != true ] || [ "$PUBLICAR" != true ] || { echo "::error::somente_instalador_homologacao não pode ser combinado com publicar."; exit 1; }
           if [ "$PUBLICAR" = true ]; then
             [ "$RAMO" = main ] || { echo "::error::Publicar exige ramo_confiavel=main (commit já integrado)."; exit 1; }
@@ -112,7 +125,7 @@ jobs:
   rascunho:
     name: Release em rascunho
     needs: entrada
-    if: inputs.publicar
+    if: ${{ inputs.publicar && inputs.reaproveitar_execucao == '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -178,7 +191,7 @@ jobs:
   gate-windows:
     name: Windows · ${{ matrix.nome }}${{ inputs.somente_grupo != '' && inputs.somente_grupo != matrix.grupo && ' · NOT_RUN' || '' }}
     needs: [entrada, rascunho]
-    if: ${{ !cancelled() && !inputs.somente_instalador_homologacao && needs.entrada.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.rascunho.result) }}
+    if: ${{ !cancelled() && !inputs.somente_instalador_homologacao && inputs.reaproveitar_execucao == '' && needs.entrada.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.rascunho.result) }}
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
@@ -222,6 +235,8 @@ jobs:
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: codigo/package-lock.json
       - name: Conferir a versão do commit
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         shell: bash
@@ -376,7 +391,7 @@ jobs:
   gate-unix:
     name: ${{ matrix.nome }}${{ inputs.somente_grupo != '' && inputs.somente_grupo != matrix.grupo && ' · NOT_RUN' || '' }}
     needs: [entrada, rascunho]
-    if: ${{ !cancelled() && !inputs.somente_instalador_homologacao && needs.entrada.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.rascunho.result) }}
+    if: ${{ !cancelled() && !inputs.somente_instalador_homologacao && inputs.reaproveitar_execucao == '' && needs.entrada.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.rascunho.result) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -428,6 +443,8 @@ jobs:
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: codigo/package-lock.json
       - name: Conferir a versão do commit
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         run: '[ "$(node -p "require(''./codigo/package.json'').version")" = "$VERSAO" ] || { echo "::error::package.json do commit não está na versão $VERSAO."; exit 1; }'
@@ -512,15 +529,17 @@ jobs:
   publicar:
     name: Publicar a release (aprovação do ambiente)
     needs: [entrada, gate-windows, gate-unix]
-    if: ${{ inputs.publicar && needs.gate-windows.result == 'success' && needs.gate-unix.result == 'success' }}
+    if: ${{ !cancelled() && inputs.publicar && needs.entrada.result == 'success' && (inputs.reaproveitar_execucao != '' || (needs.gate-windows.result == 'success' && needs.gate-unix.result == 'success')) }}
     runs-on: ubuntu-latest
     environment: publicacao
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSAO: ${{ inputs.versao }}
+      EXECUCAO_MATRIZ: ${{ inputs.reaproveitar_execucao != '' && inputs.reaproveitar_execucao || github.run_id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -529,18 +548,36 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
+      # Reaproveitamento: a execução indicada precisa ter os jobs de gate aprovados e o rascunho criado; nada é refeito.
+      - name: Conferir a execução reaproveitada
+        if: ${{ inputs.reaproveitar_execucao != '' }}
+        run: |
+          set -euo pipefail
+          gh run view "$EXECUCAO_MATRIZ" --json jobs,status > "$RUNNER_TEMP/jobs.json"
+          node publico/.github/scripts/resumo-seguro.mjs --conferir-execucao "$RUNNER_TEMP/jobs.json"
       - name: Baixar os atestados do E2E externo desta execução
+        if: ${{ inputs.reaproveitar_execucao == '' }}
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           pattern: evidencia-claude-*
           path: ${{ runner.temp }}/evidencias-claude
           merge-multiple: true
+      - name: Baixar os atestados da execução reaproveitada e do PASS do Claude Code
+        if: ${{ inputs.reaproveitar_execucao != '' }}
+        env:
+          EXECUCAO_CLAUDE: ${{ inputs.execucao_claude }}
+        run: |
+          set -euo pipefail
+          for id in "$EXECUCAO_MATRIZ" ${EXECUCAO_CLAUDE:+"$EXECUCAO_CLAUDE"}; do
+            gh run download "$id" --pattern 'evidencia-claude-*' --dir "$RUNNER_TEMP/evidencias-claude/$id"
+          done
       - name: Exigir evidência real e rastreável do Claude Code nas quatro plataformas
         env:
           CODIGO_SHA: ${{ inputs.codigo_sha }}
           LAB_SHA: ${{ inputs.lab_sha }}
           PRUMO_CLAUDE_LOCAL_ATTESTATION: ${{ secrets.PRUMO_CLAUDE_LOCAL_ATTESTATION }}
-        run: node publico/.github/scripts/resumo-seguro.mjs --validar-atestados "$RUNNER_TEMP/evidencias-claude" "$VERSAO" "$CODIGO_SHA" "$LAB_SHA" "$GITHUB_RUN_ID"
+          EXECUCOES: ${{ inputs.reaproveitar_execucao != '' && format('{0},{1}', inputs.reaproveitar_execucao, inputs.execucao_claude) || github.run_id }}
+        run: node publico/.github/scripts/resumo-seguro.mjs --validar-atestados "$RUNNER_TEMP/evidencias-claude" "$VERSAO" "$CODIGO_SHA" "$LAB_SHA" "$EXECUCOES"
       - name: Conferir os cinco instaladores e os checksums no rascunho
         run: |
           set -euo pipefail
