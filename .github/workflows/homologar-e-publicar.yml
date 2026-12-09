@@ -431,9 +431,18 @@ jobs:
       - name: Conferir a versão do commit
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         run: '[ "$(node -p "require(''./codigo/package.json'').version")" = "$VERSAO" ] || { echo "::error::package.json do commit não está na versão $VERSAO."; exit 1; }'
+      # PASS real do Claude Code: só no E2E do Linux e só com o segredo configurado. O app acha a CLI no PATH e a conta pela
+      # ANTHROPIC_API_KEY (clientesDeIa.ts); sem o segredo o caso segue BLOCKED e a publicação continua exigindo o atestado local.
+      - name: Instalar o Claude Code CLI (só no E2E do Linux, com o segredo configurado)
+        if: ${{ matrix.grupo == 'e2e' && matrix.alvo == 'linux' && (inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo) }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: '[ -z "$ANTHROPIC_API_KEY" ] || npm install -g @anthropic-ai/claude-code'
       - name: Gate (grupo ${{ matrix.nome }})
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         working-directory: codigo
+        env:
+          ANTHROPIC_API_KEY: ${{ matrix.grupo == 'e2e' && matrix.alvo == 'linux' && secrets.ANTHROPIC_API_KEY || '' }}
         run: bash ../publico/.github/scripts/gate-unix.sh ${{ matrix.alvo }} ${{ matrix.grupo }}
       - name: Preservar o atestado do E2E externo (sem logs nem código privado)
         if: ${{ always() && matrix.grupo == 'e2e' }}
