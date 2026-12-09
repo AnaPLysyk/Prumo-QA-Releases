@@ -1,0 +1,179 @@
+name: Empacotar para a Microsoft Store (candidato, desativado, só manual)
+
+# Roda NO REPOSITÓRIO PÚBLICO AnaPLysyk/Prumo-QA-Releases, como o gate (homologar-e-publicar.yml): o código-fonte privado é lido por SHA com o
+# segredo PRUMO_LEITURA_TOKEN e nada dele vai para o log. O MSIX/Appx é um CANAL CANDIDATO: nasce DESATIVADO e só vale depois da certificação.
+#   - desativado: o job só roda com a variável do repositório PRUMO_LOJA_MSIX_HABILITADA=true, só à mão (workflow_dispatch) e só pelo dono;
+#   - os identificadores vêm do Partner Center (variáveis PRUMO_STORE_IDENTITY_NAME, PRUMO_STORE_PUBLISHER, PRUMO_STORE_PUBLISHER_DISPLAY_NAME);
+#     faltou ou veio fora do formato, o workflow FALHA antes de baixar o código. Nada é inventado, nenhum certificado é gerado;
+#   - não publica: o pacote vai somente para uma release em RASCUNHO (invisível ao público) chamada loja-vX.Y.Z; o envio ao Partner Center é manual;
+#   - o NSIS e o electron-builder.yml ficam como estão: o Appx só troca o alvo e os campos appx por linha de comando (-c.appx.*).
+on:
+  workflow_dispatch:
+    inputs:
+      codigo_sha:
+        description: 'Commit do Prumo QA (40 caracteres hexadecimais), contido na branch confiável'
+        required: true
+      versao:
+        description: 'Versão do package.json no commit (X.Y.Z)'
+        required: true
+      ramo_confiavel:
+        description: 'Branch do repositório privado que contém o commit (main, dev ou release-X.Y.Z)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: empacotar-loja-microsoft
+  cancel-in-progress: false
+
+jobs:
+  validar:
+    name: Validar a entrada e os identificadores do Partner Center
+    if: ${{ github.actor == github.repository_owner && vars.PRUMO_LOJA_MSIX_HABILITADA == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir entrada, identificadores e commit
+        env:
+          CODIGO_SHA: ${{ inputs.codigo_sha }}
+          VERSAO: ${{ inputs.versao }}
+          RAMO: ${{ inputs.ramo_confiavel }}
+          IDENTITY_NAME: ${{ vars.PRUMO_STORE_IDENTITY_NAME }}
+          PUBLISHER: ${{ vars.PRUMO_STORE_PUBLISHER }}
+          PUBLISHER_DISPLAY_NAME: ${{ vars.PRUMO_STORE_PUBLISHER_DISPLAY_NAME }}
+          TOKEN: ${{ secrets.PRUMO_LEITURA_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$CODIGO_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::codigo_sha precisa ter 40 caracteres hexadecimais minúsculos."; exit 1; }
+          [[ "$VERSAO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::versao deve ser X.Y.Z."; exit 1; }
+          [[ "$RAMO" =~ ^(main|dev|release-[0-9.]+)$ ]] || { echo "::error::Branch confiável do Prumo não permitida."; exit 1; }
+          [ -n "${IDENTITY_NAME:-}" ] || { echo "::error::Falta a variável PRUMO_STORE_IDENTITY_NAME (Identity/Name do Partner Center). Nada foi inventado."; exit 1; }
+          [ -n "${PUBLISHER:-}" ] || { echo "::error::Falta a variável PRUMO_STORE_PUBLISHER (Identity/Publisher do Partner Center, no formato CN=...)."; exit 1; }
+          [ -n "${PUBLISHER_DISPLAY_NAME:-}" ] || { echo "::error::Falta a variável PRUMO_STORE_PUBLISHER_DISPLAY_NAME (nome de exibição do Partner Center)."; exit 1; }
+          [[ "$IDENTITY_NAME" =~ ^[A-Za-z0-9.-]{3,50}$ ]] || { echo "::error::PRUMO_STORE_IDENTITY_NAME fora do formato (3 a 50 letras, números, ponto ou hífen)."; exit 1; }
+          [[ "$PUBLISHER" =~ ^CN=[^\"\<\>]{1,200}$ ]] || { echo "::error::PRUMO_STORE_PUBLISHER precisa começar com CN= e vir exatamente como no Partner Center."; exit 1; }
+          [ "${#PUBLISHER_DISPLAY_NAME}" -le 256 ] || { echo "::error::PRUMO_STORE_PUBLISHER_DISPLAY_NAME longo demais."; exit 1; }
+          [ -n "${TOKEN:-}" ] || { echo "::error::Falta o segredo PRUMO_LEITURA_TOKEN (acesso de leitura ao Prumo QA)."; exit 1; }
+          # Homologação comprovada, não digitada: o catálogo NESTE commit precisa registrar a versão como homologada, com o commit homologado
+          # (origem.commit) e a evidência (origem.homologacao); entre o commit homologado e este só docs/catalogo/versoes.json pode ter mudado.
+          codigo_cat=$(curl -s -o "$RUNNER_TEMP/versoes.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.raw+json" "https://api.github.com/repos/AnaPLysyk/Prumo-Qa/contents/docs/catalogo/versoes.json?ref=$CODIGO_SHA")
+          [ "$codigo_cat" = 200 ] || { echo "::error::Não foi possível ler docs/catalogo/versoes.json no commit (HTTP $codigo_cat)."; exit 1; }
+          homologado=$(jq -r --arg v "$VERSAO" '.versions[] | select(.version==$v and .status=="homologada") | .origem.commit // empty' "$RUNNER_TEMP/versoes.json")
+          evidencia=$(jq -r --arg v "$VERSAO" '.versions[] | select(.version==$v and .status=="homologada") | .origem.homologacao // empty' "$RUNNER_TEMP/versoes.json")
+          [[ "$homologado" =~ ^[0-9a-f]{40}$ && "$evidencia" =~ ^https://[^[:space:]]+$ ]] || { echo "::error::Sem homologação registrada: docs/catalogo/versoes.json precisa ter a $VERSAO como homologada, com origem.commit e origem.homologacao (a homologação é feita no Prumo QA Homologação instalado)."; exit 1; }
+          codigo_cmp=$(curl -s -o "$RUNNER_TEMP/cmp.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/AnaPLysyk/Prumo-Qa/compare/$homologado...$CODIGO_SHA")
+          [ "$codigo_cmp" = 200 ] || { echo "::error::Não foi possível comparar o commit homologado com o commit do pacote (HTTP $codigo_cmp)."; exit 1; }
+          [[ "$(jq -r .status "$RUNNER_TEMP/cmp.json")" == ahead || "$(jq -r .status "$RUNNER_TEMP/cmp.json")" == identical ]] || { echo "::error::O commit do pacote não descende do commit homologado."; exit 1; }
+          [ "$(jq -r '[.files[]?.filename | select(. != "docs/catalogo/versoes.json")] | length' "$RUNNER_TEMP/cmp.json")" = 0 ] || { echo "::error::Há mudanças de código depois do commit homologado: só docs/catalogo/versoes.json pode mudar. Homologue de novo."; exit 1; }
+          # Só o código de resposta e o campo de estado são exibidos: o corpo das respostas do repositório privado nunca vai ao log.
+          codigo_http=$(curl -s -o "$RUNNER_TEMP/resposta.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/AnaPLysyk/Prumo-Qa/compare/$CODIGO_SHA...$RAMO")
+          [ "$codigo_http" = 200 ] || { echo "::error::Não foi possível comparar o commit com a branch confiável (HTTP $codigo_http)."; exit 1; }
+          situacao=$(jq -r .status "$RUNNER_TEMP/resposta.json")
+          [[ "$situacao" == ahead || "$situacao" == identical ]] || { echo "::error::O commit $CODIGO_SHA não pertence à branch $RAMO (situação: $situacao)."; exit 1; }
+          echo "Entrada, identificadores e commit conferidos. O pacote é um candidato: não publica nada."
+
+  empacotar:
+    name: Gerar e conferir o pacote Appx (Windows)
+    needs: validar
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CODIGO_SHA: ${{ inputs.codigo_sha }}
+      VERSAO: ${{ inputs.versao }}
+      IDENTITY_NAME: ${{ vars.PRUMO_STORE_IDENTITY_NAME }}
+      PUBLISHER: ${{ vars.PRUMO_STORE_PUBLISHER }}
+      PUBLISHER_DISPLAY_NAME: ${{ vars.PRUMO_STORE_PUBLISHER_DISPLAY_NAME }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: AnaPLysyk/Prumo-Qa
+          ref: ${{ inputs.codigo_sha }}
+          token: ${{ secrets.PRUMO_LEITURA_TOKEN }}
+          persist-credentials: false
+          path: codigo
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+      - name: Conferir a versão do commit
+        shell: bash
+        working-directory: codigo
+        run: |
+          set -euo pipefail
+          [ "$(node -p "require('./package.json').version")" = "$VERSAO" ] || { echo "::error::A versão do package.json não é $VERSAO."; exit 1; }
+      - name: Exigir os recursos visuais da Store (sem eles o electron-builder usaria imagens de exemplo e a certificação reprova)
+        shell: bash
+        working-directory: codigo
+        run: |
+          set -euo pipefail
+          for img in StoreLogo.png Square150x150Logo.png Square44x44Logo.png Wide310x150Logo.png; do
+            [ -s "assets/appx/$img" ] || { echo "::error::Falta assets/appx/$img (recurso visual da Store). Nada foi gerado no lugar."; exit 1; }
+          done
+      - name: "Instalar e compilar (saída silenciosa, o log é público)"
+        shell: bash
+        working-directory: codigo
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm.log" 2>&1 || { echo "::error::npm ci falhou (log não exibido)."; exit 1; }
+          npm run build > "$RUNNER_TEMP/build.log" 2>&1 || { echo "::error::npm run build falhou (log não exibido)."; exit 1; }
+          # Mesmo preparo do npm run dist (NSIS): copia o Node real para tmp/mcp-runtime, que o pacote leva como resources/runtime.
+          node site/release/preparar-runtime-mcp.mjs > "$RUNNER_TEMP/runtime.log" 2>&1 || { echo "::error::preparar o runtime do MCP falhou (log não exibido)."; exit 1; }
+      - name: Gerar o pacote Appx sem publicar e sem assinar (a Store reassina)
+        shell: bash
+        working-directory: codigo
+        run: |
+          set -euo pipefail
+          npx electron-builder --win appx --x64 --publish never \
+            -c.directories.output=release/loja \
+            -c.appx.identityName="$IDENTITY_NAME" \
+            -c.appx.publisher="$PUBLISHER" \
+            -c.appx.publisherDisplayName="$PUBLISHER_DISPLAY_NAME" \
+            -c.appx.applicationId=PrumoQA -c.appx.displayName="Prumo QA" \
+            -c.appx.electronUpdaterAware=false \
+            -c.appx.languages=pt-BR -c.appx.languages=en-US \
+            > "$RUNNER_TEMP/appx.log" 2>&1 || { echo "::error::electron-builder (appx) falhou (log não exibido)."; exit 1; }
+      - name: Conferir o pacote (identidade, runFullTrust, executáveis auxiliares e integridade)
+        shell: bash
+        working-directory: codigo
+        run: |
+          set -euo pipefail
+          mapfile -t pacotes < <(find release/loja -maxdepth 1 -type f \( -name '*.appx' -o -name '*.msix' \))
+          [ "${#pacotes[@]}" -eq 1 ] || { echo "::error::Esperado exatamente um pacote em release/loja; encontrados ${#pacotes[@]}."; exit 1; }
+          pacote="${pacotes[0]}"; [ -s "$pacote" ] || { echo "::error::Pacote vazio."; exit 1; }
+          mkdir "$RUNNER_TEMP/conferir"; cd "$RUNNER_TEMP/conferir"
+          powershell -NoProfile -Command "Expand-Archive -LiteralPath '$GITHUB_WORKSPACE/codigo/$pacote' -DestinationPath . -Force" || { echo "::error::O pacote não abre como arquivo ZIP/OPC (integridade)."; exit 1; }
+          [ -s AppxManifest.xml ] || { echo "::error::Falta o AppxManifest.xml."; exit 1; }
+          grep -q "Name=\"$IDENTITY_NAME\"" AppxManifest.xml || { echo "::error::Identity/Name do manifesto difere do Partner Center."; exit 1; }
+          grep -q "Publisher=\"$PUBLISHER\"" AppxManifest.xml || { echo "::error::Identity/Publisher do manifesto difere do Partner Center."; exit 1; }
+          grep -qE "<Identity[^>]* Version=\"$VERSAO\.0\"" AppxManifest.xml || { echo "::error::A versão do manifesto não é $VERSAO.0 (a Store exige a revisão 0)."; exit 1; }
+          grep -q 'ProcessorArchitecture="x64"' AppxManifest.xml || { echo "::error::O manifesto não declara a arquitetura x64."; exit 1; }
+          grep -q 'runFullTrust' AppxManifest.xml || { echo "::error::Falta a capacidade runFullTrust."; exit 1; }
+          # Só as capacidades declaradas: nenhuma além de runFullTrust sem decisão da pessoa.
+          [ "$(grep -o '<[A-Za-z:]*Capability Name=' AppxManifest.xml | wc -l)" -eq 1 ] || { echo "::error::O manifesto declara capacidades além de runFullTrust."; exit 1; }
+          for obrigatorio in "app/resources/app/dist/aprovar.exe" "app/resources/app/dist/mcp.js" "app/resources/runtime/node.exe"; do
+            [ -s "$obrigatorio" ] || { echo "::error::Falta no pacote: $obrigatorio"; exit 1; }
+          done
+          for exe in "app/resources/app/dist/aprovar.exe" "app/resources/runtime/node.exe"; do
+            [ "$(head -c 2 "$exe")" = "MZ" ] || { echo "::error::$exe não é um executável do Windows."; exit 1; }
+          done
+          # Ausência de credenciais: nenhum arquivo de segredo e nenhum padrão de token ou chave privada dentro do pacote.
+          if find app -type f \( -name '.env' -o -name '.env.*' -o -name '*.p12' -o -name 'id_rsa' \) | grep -q .; then echo "::error::Arquivo de credencial dentro do pacote."; exit 1; fi
+          if grep -rIlE 'ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' app/resources/app/dist app/resources/app/backend 2>/dev/null | grep -q .; then echo "::error::Padrão de segredo encontrado no pacote."; exit 1; fi
+          hash=$(sha256sum "$GITHUB_WORKSPACE/codigo/$pacote" | cut -d' ' -f1)
+          echo "$hash  $(basename "$pacote")" > "$GITHUB_WORKSPACE/codigo/$pacote.sha256"
+          { echo "### Pacote Appx candidato v$VERSAO"; echo; echo "- Arquivo: \`$(basename "$pacote")\`"; echo "- SHA-256: \`$hash\`"; echo "- Estado: NÃO assinado por nós, NÃO enviado, NÃO publicado. A certificação e o envio ao Partner Center são manuais."; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Guardar o pacote numa release em RASCUNHO (nunca publica)
+        shell: bash
+        working-directory: codigo
+        run: |
+          set -euo pipefail
+          tag="loja-v$VERSAO"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true ] || { echo "::error::A release $tag já é pública: este workflow só escreve em rascunho."; exit 1; }
+          else
+            gh release create "$tag" --draft --title "Pacote candidato da Microsoft Store v$VERSAO" --notes "Candidato à certificação. Não é a versão pública."
+          fi
+          gh release upload "$tag" release/loja/*.appx release/loja/*.msix release/loja/*.sha256 --clobber 2>/dev/null || gh release upload "$tag" $(ls release/loja/*.appx release/loja/*.msix release/loja/*.sha256 2>/dev/null) --clobber
+          echo "Pacote guardado no rascunho $tag. Nada foi publicado nem enviado ao Partner Center."
