@@ -63,6 +63,8 @@ executar 'Runtime Electron' electron-install 'node node_modules/electron/install
 executar 'Dependências do servidor Better Auth' better-auth 'npm ci --prefix backend/login/servidor --omit=dev'
 if no_grupo base; then
   executar 'Tipos' typecheck 'npm run typecheck'
+  executar 'Sintaxe da entrada' sintaxe-entrada 'node --check frontend/login/entrarNaConta.js'
+  executar 'Sintaxe do atualizador local' sintaxe-atualizador 'node --check backend/atualizacoes/publicar-atualizacao-local.mjs'
 fi
 executar 'Compilação' build 'npm run build'
 if no_grupo base; then

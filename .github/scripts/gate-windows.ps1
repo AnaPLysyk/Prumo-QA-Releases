@@ -38,6 +38,11 @@ function Executar([string]$rotulo, [string]$log, [string]$comando) {
 Executar 'npm ci' npm-ci 'npm ci'
 Executar 'Runtime Electron' electron-install 'node node_modules/electron/install.js'
 Executar 'Dependências do servidor Better Auth' better-auth 'npm ci --prefix backend/login/servidor --omit=dev'
+if (NoGrupo 'base') {
+  Executar 'Tipos' typecheck 'npm run typecheck'
+  Executar 'Sintaxe da entrada' sintaxe-entrada 'node --check frontend/login/entrarNaConta.js'
+  Executar 'Sintaxe do atualizador local' sintaxe-atualizador 'node --check backend/atualizacoes/publicar-atualizacao-local.mjs'
+}
 Executar 'Compilação' build 'npm run build'
 if (NoGrupo 'base') {
   Executar 'Testes unitários' unitarios 'npm run test:unitarios'
