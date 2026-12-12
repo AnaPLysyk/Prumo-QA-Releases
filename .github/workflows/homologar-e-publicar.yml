@@ -151,6 +151,7 @@ jobs:
           path: codigo
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
+          package-manager-cache: false
           node-version: 24
       # notas-versao.mjs importa dist/ajuda/servicoAjuda.js (saída de build): sem compilar, a criação do rascunho falha com ERR_MODULE_NOT_FOUND.
       - name: Compilar o código validado sem expor a saída privada no log público
@@ -238,9 +239,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
+          package-manager-cache: false
           node-version: 24
-          cache: npm
-          cache-dependency-path: codigo/package-lock.json
       - name: Conferir a versão do commit
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         shell: bash
@@ -338,6 +338,7 @@ jobs:
           path: codigo
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
+          package-manager-cache: false
           node-version: 24
       - name: Conferir a versão do commit e a chave de cifragem
         shell: bash
@@ -446,9 +447,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         with:
+          package-manager-cache: false
           node-version: 24
-          cache: npm
-          cache-dependency-path: codigo/package-lock.json
       - name: Conferir a versão do commit
         if: ${{ inputs.somente_grupo == '' || inputs.somente_grupo == matrix.grupo }}
         run: '[ "$(node -p "require(''./codigo/package.json'').version")" = "$VERSAO" ] || { echo "::error::package.json do commit não está na versão $VERSAO."; exit 1; }'
@@ -565,6 +565,7 @@ jobs:
           path: publico
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
+          package-manager-cache: false
           node-version: 24
       # Reaproveitamento: a execução indicada precisa ter os jobs de gate aprovados e o rascunho criado; nada é refeito.
       - name: Conferir a execução reaproveitada
