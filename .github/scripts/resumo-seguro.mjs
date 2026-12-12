@@ -127,8 +127,10 @@ export const limparTexto = (texto) => String(texto)
   .replace(/https?:\/\/[^\s'"]+/gi, '<url>')
   .replace(/[A-Za-z]:[\\/][^\s'"]*|\/(?:home|Users|Applications|opt|tmp|var)\/[^\s'"]*/g, '<caminho>')
   // Em texto livre não há delimitador confiável para uma credencial sem aspas.
-  // Redigir até o fim da linha evita publicar fragmentos de senhas com espaços ou pontuação.
-  .replace(/\b(?:authorization|proxy-authorization|cookie|set-cookie|key|[\w.-]*(?:token|secret|senha|password|passphrase|api[_-]?key|[_-]key|chave|credencia(?:l|is))[\w.-]*)['"]?\s*[:=].*$/gi, '<redigido>')
+  // Redigir até o fim do texto evita publicar fragmentos de senhas com espaços ou pontuação.
+  // Só preservamos um sufixo fixo de diagnóstico já mascarado, nunca texto livre da credencial.
+  .replace(/\b(?:authorization|proxy-authorization|cookie|set-cookie|key|[\w.-]*(?:token|secret|senha|password|passphrase|api[_-]?key|[_-]key|chave|credencia(?:l|is))[\w.-]*)['"]?\s*[:=].*$/gi,
+    (trecho) => '<redigido>' + (trecho.endsWith(' no <caminho>') ? ' no <caminho>' : ''))
   .replace(/\bbearer(?:\s*[:=]\s*|\s+).*$/gi, '<redigido>')
   .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_.=-]{12,})/gi, '<redigido>')
   .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<redigido>')

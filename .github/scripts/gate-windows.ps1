@@ -40,8 +40,7 @@ Executar 'Runtime Electron' electron-install 'node node_modules/electron/install
 Executar 'Dependências do servidor Better Auth' better-auth 'npm ci --prefix backend/login/servidor --omit=dev'
 if (NoGrupo 'base') {
   Executar 'Tipos' typecheck 'npm run typecheck'
-  Executar 'Sintaxe da entrada' sintaxe-entrada 'node --check frontend/login/entrarNaConta.js'
-  Executar 'Sintaxe do atualizador local' sintaxe-atualizador 'node --check backend/atualizacoes/publicar-atualizacao-local.mjs'
+  Executar 'Sintaxe do aplicativo e atualizador' sintaxe 'npm run check:sintaxe'
 }
 Executar 'Compilação' build 'npm run build'
 if (NoGrupo 'base') {
