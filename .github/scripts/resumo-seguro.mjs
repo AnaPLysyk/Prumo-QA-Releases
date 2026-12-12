@@ -123,11 +123,16 @@ export function casosNaoAprovados(texto) {
 
 /** Máscara do que pode sair no log público: caminhos, URLs, tokens e valores longos; no máximo 240 caracteres. */
 export const limparTexto = (texto) => String(texto)
-  .replace(/[\r\n%]/g, ' ')
+  .replace(/[\x00-\x1f\x7f-\x9f%]/g, ' ')
   .replace(/https?:\/\/[^\s'"]+/gi, '<url>')
   .replace(/[A-Za-z]:[\\/][^\s'"]*|\/(?:home|Users|Applications|opt|tmp|var)\/[^\s'"]*/g, '<caminho>')
-  .replace(/\b(?:bearer|token|secret|senha|password|api[_-]?key)\s*[:=]\s*[^\s,;]+/gi, '<redigido>')
+  .replace(/(?:[\w.-]*)(?:token|secret|senha|password|api[_-]?key|chave|credencia(?:l|is))['"]?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '<redigido>')
+  .replace(/\bbearer(?:\s*[:=]\s*|\s+)[^\s,;]+/gi, '<redigido>')
+  .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_.=-]{12,})/gi, '<redigido>')
+  .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<redigido>')
   .replace(/\b[0-9a-f]{32,}\b/gi, '<valor>')
+  .replace(/[A-Za-z0-9+/_=-]{32,}/g, '<valor>')
+  .replace(/::|##\[/g, '<comando>')
   .slice(0, 240);
 
 /**
