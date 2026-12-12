@@ -48,7 +48,7 @@ export function avaliarResultado(texto, { versao, codigoSha, labSha, plataforma,
     const linha = String(c.evidence ?? '').split('\n').find((l) => l.startsWith('rastreabilidade '));
     let m = null;
     try { m = linha ? JSON.parse(linha.slice('rastreabilidade '.length)) : null; } catch { m = null; }
-    if (!m || m.versao !== versao || m.codigo_sha !== codigoSha || m.lab_sha !== labSha || m.plataforma !== plataforma) return falha('rastreabilidade divergente ou ausente em ' + c.id.slice(0, 60), casos);
+    if (!m || m.versao !== versao || m.codigo_sha !== codigoSha || m.lab_sha !== labSha || m.plataforma !== plataforma) return falha('rastreabilidade divergente ou ausente em ' + (CENARIOS_PUBLICOS.has(c.id) ? c.id : '<cenário fora da lista>'), casos);
   }
   const claude = casos.find((c) => c.id === CASO_CLAUDE);
   if (!claude) return falha('caso do Claude Code ausente', casos);
@@ -123,7 +123,7 @@ export function casosNaoAprovados(texto) {
 
 /** Máscara do que pode sair no log público: caminhos, URLs, tokens e valores longos; no máximo 240 caracteres. */
 export const limparTexto = (texto) => String(texto)
-  .replace(/[\x00-\x1f\x7f-\x9f%]/g, ' ')
+  .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029%]/g, ' ')
   .replace(/https?:\/\/[^\s'"]+/gi, '<url>')
   .replace(/[A-Za-z]:[\\/][^\s'"]*|\/(?:home|Users|Applications|opt|tmp|var)\/[^\s'"]*/g, '<caminho>')
   // Em texto livre não há delimitador confiável para uma credencial sem aspas.
@@ -206,11 +206,19 @@ function validarResultado(argumentos) {
     schema: 'prumo-claude-attestation/v1', source: 'runner', versao, status: av.estado, reason: av.motivo, caseId: CASO_CLAUDE,
     codigo_sha: codigoSha, lab_sha: labSha, plataforma, jobId, contagem: av.contagem, resultado_sha256: av.digest,
   }));
-  console.log(`Evidência externa ${av.estado}: ${plataforma}`);
+  console.log(`Evidência externa ${av.estado}: ${plataformaPublica(plataforma)}`);
   return av.estado === 'BLOCKED' ? 3 : 0;
 }
 
 export const PLATAFORMAS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64'];
+// Metadados vindos de JSON externo não são diagnóstico livre: só nomes públicos conhecidos.
+const plataformaPublica = (valor) => PLATAFORMAS.includes(valor) ? valor : '<plataforma desconhecida>';
+const JOBS_PUBLICOS = new Set(['Windows', 'macOS (Apple Silicon)', 'macOS (Intel)', 'Linux']
+  .flatMap((plataforma) => ['base', 'E2E', 'regressão', 'pacote'].flatMap((grupo) => [
+    plataforma + ' · ' + grupo, plataforma + ' · ' + grupo + ' · NOT_RUN',
+  ])));
+const nomePublicoDoJob = (valor) => JOBS_PUBLICOS.has(valor) ? valor : '<job fora da lista>';
+const conclusaoPublica = (valor) => ['success', 'failure', 'cancelled', 'skipped', 'timed_out', 'action_required', 'neutral', 'stale', 'startup_failure'].includes(valor) ? valor : '<estado desconhecido>';
 
 /** Portão final da publicação: as quatro plataformas precisam ter atestado desta execução e do mesmo candidato; sem PASS real do Claude Code, não publica. */
 export function validarAtestados(atestados, { versao, codigoSha, labSha, execucao, aceitarBloqueado = false }) {
@@ -229,9 +237,9 @@ export function validarAtestados(atestados, { versao, codigoSha, labSha, execuca
     if (a.versao !== versao || a.codigo_sha !== codigoSha || a.lab_sha !== labSha) { erros.push('atestado de outro candidato (versão ou SHA)'); continue; }
     if (origem === 'local' && a.status !== 'PASS') { erros.push('a evidência local autorizada precisa ser PASS'); continue; }
     const rodada = origem === 'runner' ? execucoes.find((e) => e && typeof a.jobId === 'string' && a.jobId.startsWith(e + '-')) : null;
-    if (origem === 'runner' && !rodada) { erros.push('atestado de outra execução: ' + a.plataforma); continue; }
+    if (origem === 'runner' && !rodada) { erros.push('atestado de outra execução: ' + plataformaPublica(a.plataforma)); continue; }
     const identidade = origem + ':' + a.plataforma + (rodada ? ':' + rodada : '');
-    if (vistos.has(identidade)) { erros.push('atestado duplicado: ' + identidade); continue; }
+    if (vistos.has(identidade)) { erros.push('atestado duplicado: ' + origem + ':' + plataformaPublica(a.plataforma)); continue; }
     vistos.add(identidade);
     if (a.status === 'PASS') pass++;
   }
@@ -251,7 +259,7 @@ export function conferirJobsDaExecucao(jobs, { minimo = 16 } = {}) {
   const gates = lista.filter((j) => !fora.test(String(j?.name ?? '')));
   const erros = [];
   if (gates.length < minimo) erros.push(`a execução tem ${gates.length} jobs de gate; esperados ${minimo}`);
-  for (const j of gates) if (j.conclusion !== 'success') erros.push(`job sem sucesso: ${String(j.name).slice(0, 60)} (${j.conclusion})`);
+  for (const j of gates) if (j?.conclusion !== 'success') erros.push(`job sem sucesso: ${nomePublicoDoJob(j?.name)} (${conclusaoPublica(j?.conclusion)})`);
   const entrada = lista.find((j) => String(j?.name ?? '').startsWith('Conferir a entrada'));
   if (entrada?.conclusion !== 'success') erros.push('a entrada da execução não foi aprovada');
   const rascunho = lista.find((j) => String(j?.name ?? '').startsWith('Release em rascunho'));
@@ -271,12 +279,15 @@ function conferirExecucaoDoArquivo([arquivo]) {
 function validarAtestadosDaPasta([pasta, versao, codigoSha, labSha, execucao]) {
   const atestados = [];
   const erros = [];
-  const ler = (texto, nome) => { try { atestados.push(JSON.parse(texto)); } catch { erros.push('atestado ilegível: ' + nome); } };
+  const ler = (texto, local = false) => { try { atestados.push(JSON.parse(texto)); } catch { erros.push(local ? 'atestado ilegível: local' : 'atestado ilegível: arquivo de evidência'); } };
   if (pasta && fs.existsSync(pasta)) {
     const arquivos = fs.readdirSync(pasta, { recursive: true }).filter((n) => String(n).endsWith('.json')).sort();
-    for (const nome of arquivos) ler(fs.readFileSync(`${pasta}/${nome}`, 'utf8'), String(nome));
+    for (const nome of arquivos) {
+      try { ler(fs.readFileSync(`${pasta}/${nome}`, 'utf8')); }
+      catch { erros.push('atestado ilegível: arquivo de evidência'); }
+    }
   }
-  if (process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION) ler(process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION, 'local');
+  if (process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION) ler(process.env.PRUMO_CLAUDE_LOCAL_ATTESTATION, true);
   const veredito = validarAtestados(atestados, { versao, codigoSha, labSha, execucao, aceitarBloqueado: process.env.ACEITAR_CLAUDE_BLOQUEADO === 'true' });
   erros.push(...veredito.erros);
   if (erros.length) { for (const e of erros) console.error('Publicação bloqueada: ' + e); return 1; }
@@ -323,7 +334,7 @@ function resumir([arquivo, rotulo = 'Etapa', codigoTexto = '1']) {
     try { contagemEstruturada = contarCasos(JSON.parse(texto).cases); } catch { contagemEstruturada = null; }
   }
   const estado = decidirEtapa({ rotulo, codigo, falhaNoLog, avaliacao });
-  const partes = [`${rotulo}: ${estado} (código ${codigo})`];
+  const partes = [`${seguro(rotulo)}: ${estado} (código ${codigo})`];
   if (contagemEstruturada) {
     // Contagem por caso, sem misturar com o TAP bruto: um caso BLOCKED aparece como blocked, nunca dentro de pass.
     for (const [nome, valor] of Object.entries(contagemEstruturada)) partes.push(`${nome}=${valor}`);
@@ -353,8 +364,14 @@ function resumir([arquivo, rotulo = 'Etapa', codigoTexto = '1']) {
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const [primeiro, ...resto] = process.argv.slice(2);
-  if (primeiro === '--validar-resultado') process.exit(validarResultado(resto));
-  if (primeiro === '--validar-atestados') process.exit(validarAtestadosDaPasta(resto));
-  if (primeiro === '--conferir-execucao') process.exit(conferirExecucaoDoArquivo(resto));
-  resumir(process.argv.slice(2));
+  try {
+    if (primeiro === '--validar-resultado') process.exit(validarResultado(resto));
+    if (primeiro === '--validar-atestados') process.exit(validarAtestadosDaPasta(resto));
+    if (primeiro === '--conferir-execucao') process.exit(conferirExecucaoDoArquivo(resto));
+    resumir(process.argv.slice(2));
+  } catch {
+    // Exceções de leitura/gravação podem conter caminhos privados; o código de saída continua FAIL.
+    console.error('Não foi possível processar a evidência do gate público.');
+    process.exitCode = 1;
+  }
 }
